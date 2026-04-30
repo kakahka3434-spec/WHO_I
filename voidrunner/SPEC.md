@@ -41,6 +41,15 @@ Architecture:
 
 User-specified modules to fold in here:
 
+### 2.0 Dual-notional simulation (sanity gate before live)
+
+Before the user funds the bot from $10 → $150, the paper trader runs **two
+parallel simulations on the same signal stream**: one at $10 notional, one at
+$150. The slippage difference between them is the honest preview of how much
+edge the user loses going from "test on minimums" to real size. If $10 PnL
+divided by $150 PnL exceeds 1.5×, the bot refuses to scale up and tells the
+user the smaller-size results are misleading.
+
 ### 2.1 Delta-Neutral Execution
 * Both legs are dispatched in a single `asyncio.gather(...)` so the wire
   send happens within microseconds of each other.
@@ -132,4 +141,8 @@ Audit and compliance:
 
 The original specification proposed **residential proxies under the KYC
 country** — this is a policy violation on both Binance and MEXC and risks
-account freeze. We deliberately do **not** implement it.
+account freeze (we have seen multiple cases of 5-figure deposits frozen for
+exactly this). We deliberately do **not** implement it. The supported
+solution is to deploy the bot on a VPS in a region matching the account's
+KYC country (Frankfurt / Amsterdam / Singapore / Tokyo etc.). This delivers
+the same "IP origin" outcome with zero TOS risk.

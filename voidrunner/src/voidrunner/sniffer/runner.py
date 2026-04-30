@@ -14,6 +14,7 @@ from voidrunner.core.symbols import DEFAULT_UNIVERSE
 from voidrunner.exchanges.base import OrderBookFeed
 from voidrunner.exchanges.binance import BinancePerpFeed, BinanceSpotFeed
 from voidrunner.exchanges.mexc import MexcPerpFeed, MexcSpotFeed
+from voidrunner.sniffer.opportunities import OpportunityConfig, OpportunityLogger
 from voidrunner.sniffer.recorder import ParquetRecorder
 
 log = structlog.get_logger()
@@ -32,9 +33,16 @@ def _build_feeds(symbols: list[str], venues: set[str]) -> list[OrderBookFeed]:
     return feeds
 
 
-async def _drive_feed(feed: OrderBookFeed, recorder: ParquetRecorder, counters: dict[str, int]) -> None:
+async def _drive_feed(
+    feed: OrderBookFeed,
+    recorder: ParquetRecorder,
+    counters: dict[str, int],
+    opp_logger: OpportunityLogger | None,
+) -> None:
     async for snap in feed.stream():
         await recorder.push(snap)
+        if opp_logger is not None:
+            await opp_logger.push(snap)
         counters[feed.name] = counters.get(feed.name, 0) + 1
 
 
@@ -43,6 +51,9 @@ async def run_sniffer(
     symbols: list[str] | None = None,
     venues: set[str] | None = None,
     duration_s: float | None = None,
+    opportunities_csv: Path | None = None,
+    opp_threshold_bps: float = 20.0,
+    opp_notional_usdt: float = 150.0,
 ) -> None:
     symbols = symbols or list(DEFAULT_UNIVERSE)
     venues = venues or {"binance_spot", "binance_perp", "mexc_spot", "mexc_perp"}
@@ -53,6 +64,17 @@ async def run_sniffer(
     recorder = ParquetRecorder(out_dir)
     counters: dict[str, int] = {}
 
+    opp_logger: OpportunityLogger | None = None
+    if opportunities_csv is not None:
+        opp_logger = OpportunityLogger(
+            OpportunityConfig(
+                csv_path=opportunities_csv,
+                threshold_bps=opp_threshold_bps,
+                notional_usdt=opp_notional_usdt,
+            )
+        )
+        opp_logger.open()
+
     log.info(
         "sniffer.starting",
         out_dir=str(out_dir),
@@ -61,7 +83,10 @@ async def run_sniffer(
         duration_s=duration_s,
     )
 
-    feed_tasks = [asyncio.create_task(_drive_feed(f, recorder, counters), name=f.name) for f in feeds]
+    feed_tasks = [
+        asyncio.create_task(_drive_feed(f, recorder, counters, opp_logger), name=f.name)
+        for f in feeds
+    ]
     stop_event = asyncio.Event()
 
     def _request_stop(*_: object) -> None:
@@ -85,6 +110,7 @@ async def run_sniffer(
                 elapsed_s=int(elapsed),
                 msgs=dict(counters),
                 rows_written=recorder.total_rows,
+                opportunities_logged=opp_logger.stats["logged"] if opp_logger else 0,
             )
 
     stats_task = asyncio.create_task(_stats_loop(), name="stats")
@@ -103,4 +129,11 @@ async def run_sniffer(
         with contextlib.suppress(asyncio.CancelledError):
             await stats_task
         await recorder.flush_all()
-        log.info("sniffer.stopped", total_rows=recorder.total_rows, msgs=dict(counters))
+        if opp_logger is not None:
+            opp_logger.close()
+        log.info(
+            "sniffer.stopped",
+            total_rows=recorder.total_rows,
+            msgs=dict(counters),
+            opportunities_logged=opp_logger.stats["logged"] if opp_logger else 0,
+        )

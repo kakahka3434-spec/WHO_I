@@ -47,9 +47,17 @@ def sniff(
     duration: Annotated[float | None, typer.Option("--duration", "-t", help="Auto-stop after N seconds")] = None,
     venues: Annotated[str, typer.Option("--venues", help="Comma-separated subset of binance_spot,binance_perp,mexc_spot,mexc_perp")] = "binance_spot,binance_perp,mexc_spot,mexc_perp",
     symbols: Annotated[str | None, typer.Option("--symbols", help="Comma-separated canonical symbols, e.g. BTC/USDT,ETH/USDT")] = None,
+    opportunities_csv: Annotated[Path | None, typer.Option("--opportunities-csv", help="Also append every cross-venue arb window above threshold to this CSV (live, no simulation).")] = None,
+    opp_threshold_bps: Annotated[float, typer.Option("--opp-threshold-bps", help="Min top-of-book spread (bps) to log a window")] = 20.0,
+    opp_notional: Annotated[float, typer.Option("--opp-notional", help="Notional USDT used to compute executable spread / depth")] = 150.0,
     verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
 ) -> None:
-    """Stream order books from configured venues and write to parquet."""
+    """Stream order books from configured venues and write to parquet.
+
+    Pass ``--opportunities-csv path.csv`` to also log live cross-venue spread
+    windows in real time. This is the "scouting" mode: see what opportunities
+    actually appear before deciding to trade them.
+    """
     _setup_logging(verbose)
     venue_set = {v.strip() for v in venues.split(",") if v.strip()}
     sym_list = [s.strip() for s in symbols.split(",")] if symbols else list(DEFAULT_UNIVERSE)
@@ -59,6 +67,9 @@ def sniff(
             symbols=sym_list,
             venues=venue_set,
             duration_s=duration,
+            opportunities_csv=opportunities_csv,
+            opp_threshold_bps=opp_threshold_bps,
+            opp_notional_usdt=opp_notional,
         )
     )
 
